@@ -80,7 +80,10 @@ fun HistoryScreen(
                     items(rideHistory) { ride ->
                         RideHistoryCard(
                             ride = ride,
-                            onClick = { onRideClick(ride.id) }
+                            onClick = { onRideClick(ride.id) },
+                            onShareToggle = { isShared ->
+                                viewModel.toggleRideShare(ride.id, isShared)
+                            }
                         )
                     }
                 }
@@ -92,7 +95,8 @@ fun HistoryScreen(
 @Composable
 fun RideHistoryCard(
     ride: RideSession,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onShareToggle: (Boolean) -> Unit
 ) {
     val dateStr = SimpleDateFormat(
         "dd MMM yyyy, HH:mm", Locale.getDefault()
@@ -105,44 +109,75 @@ fun RideHistoryCard(
         colors = CardDefaults.cardColors(containerColor = RagetrackDarkGray),
         shape = RoundedCornerShape(12.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = dateStr,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = RagetrackWhite
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "${"%.1f".format(ride.distanceMeters / 1000)} km  •  " +
-                            "${formatDuration(ride.durationSeconds)}  •  " +
-                            "${ride.cornerCount} corners",
-                    fontSize = 12.sp,
-                    color = RagetrackLightGray
-                )
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = dateStr,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = RagetrackWhite
+                    )
+                    if (ride.trackName.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = ride.trackName,
+                            fontSize = 12.sp,
+                            color = RagetracRed
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "${"%.1f".format(ride.distanceMeters / 1000)} km  •  " +
+                                "${formatDuration(ride.durationSeconds)}  •  " +
+                                "${ride.cornerCount} corners",
+                        fontSize = 12.sp,
+                        color = RagetrackLightGray
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "${ride.maxLeanLeft.toInt()}°L",
+                        fontSize = 13.sp,
+                        color = RagetracRed,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${ride.maxLeanRight.toInt()}°R",
+                        fontSize = 13.sp,
+                        color = RagetracRed,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = "${ride.maxLeanLeft.toInt()}°L",
-                    fontSize = 13.sp,
-                    color = RagetracRed,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "${ride.maxLeanRight.toInt()}°R",
-                    fontSize = 13.sp,
-                    color = RagetracRed,
-                    fontWeight = FontWeight.Bold
-                )
+
+            // Share toggle — only shown if this ride has a track attached
+            if (ride.trackPlaceId.isNotBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Share to leaderboard",
+                        fontSize = 12.sp,
+                        color = RagetrackLightGray
+                    )
+                    Switch(
+                        checked = ride.isSharedToLeaderboard,
+                        onCheckedChange = onShareToggle,
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = RagetracRed,
+                            checkedThumbColor = RagetrackWhite
+                        )
+                    )
+                }
             }
         }
     }
 }
-

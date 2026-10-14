@@ -16,9 +16,13 @@ private val SENSOR_CHAR_UUID = UUID.fromString("12345678-1234-1234-1234-12345678
 private val COMMAND_CHAR_UUID= UUID.fromString("12345678-1234-1234-1234-123456789014")
 private val CCCD_UUID        = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
+// Where the calibration offset is saved on the phone
+private const val PREFS_NAME = "ragetrack_prefs"
+private const val KEY_LEAN_OFFSET = "lean_offset"
+
 // Data class holding the latest parsed sensor values from ESP32
 data class SensorData(
-    val leanAngleSigned: Float = 0.0f,  // Internal signed value (negative=RIGHT, positive=LEFT)
+    val leanAngleSigned: Float = 0.0f,  // Internal signed value (negative=RIGHT, positive=LEFT), calibrated
     val leanAngleDisplay: Float = 0.0f, // Absolute value for display
     val batteryPercent: Int = 0,
     val isRecording: Boolean = false
@@ -32,6 +36,13 @@ class BleManager(private val context: Context) {
     private var bluetoothGatt: BluetoothGatt? = null
     private var commandCharacteristic: BluetoothGattCharacteristic? = null
 
+    // Saved calibration offset (survives closing the app)
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    // Latest raw (uncalibrated) angle straight from the ESP32
+    @Volatile private var lastRawSigned = 0f
+    @Volatile private var hasRawReading = false
+
     // Observable state flows — the UI observes these
     private val _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected
@@ -41,6 +52,10 @@ class BleManager(private val context: Context) {
 
     private val _isScanning = MutableStateFlow(false)
     val isScanning: StateFlow<Boolean> = _isScanning
+
+    // Calibration offset in degrees. 0 = not calibrated.
+    private val _calibrationOffset = MutableStateFlow(prefs.getFloat(KEY_LEAN_OFFSET, 0f))
+    val calibrationOffset: StateFlow<Float> = _calibrationOffset
 
     // BLE scan callback — finds the ESP32 by name
     private val scanCallback = object : ScanCallback() {
@@ -81,6 +96,7 @@ class BleManager(private val context: Context) {
         bluetoothGatt = null
         _isConnected.value = false
         commandCharacteristic = null
+        hasRawReading = false
     }
 
     // Send START_RECORDING or STOP_RECORDING command to ESP32
@@ -88,6 +104,32 @@ class BleManager(private val context: Context) {
         val char = commandCharacteristic ?: return
         char.value = command.toByteArray()
         bluetoothGatt?.writeCharacteristic(char)
+    }
+
+    // Take the current raw angle as the new "zero". Returns false if no reading has arrived yet.
+    fun calibrate(): Boolean {
+        if (!hasRawReading) return false
+        val offset = lastRawSigned
+        _calibrationOffset.value = offset
+        prefs.edit().putFloat(KEY_LEAN_OFFSET, offset).apply()
+        // Update the displayed value right away instead of waiting for the next packet
+        _sensorData.value = _sensorData.value.copy(
+            leanAngleSigned = 0f,
+            leanAngleDisplay = 0f
+        )
+        return true
+    }
+
+    // Remove calibration and go back to raw angles
+    fun resetCalibration() {
+        _calibrationOffset.value = 0f
+        prefs.edit().putFloat(KEY_LEAN_OFFSET, 0f).apply()
+        if (hasRawReading) {
+            _sensorData.value = _sensorData.value.copy(
+                leanAngleSigned = lastRawSigned,
+                leanAngleDisplay = Math.abs(lastRawSigned)
+            )
+        }
     }
 
     // GATT callbacks — handles connection events and incoming data
@@ -102,6 +144,7 @@ class BleManager(private val context: Context) {
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     _isConnected.value = false
                     commandCharacteristic = null
+                    hasRawReading = false
                 }
             }
         }
@@ -141,13 +184,20 @@ class BleManager(private val context: Context) {
             val parts = raw.split(",")
             if (parts.size < 3) return
 
-            val signed  = parts[0].trim().toFloat()
-            val battery = parts[1].trim().toInt()
-            val rec     = parts[2].trim() == "1"
+            val rawSigned = parts[0].trim().toFloat()
+            val battery   = parts[1].trim().toInt()
+            val rec       = parts[2].trim() == "1"
+
+            // Remember the raw value so calibrate() can use it
+            lastRawSigned = rawSigned
+            hasRawReading = true
+
+            // Apply the calibration offset before the UI ever sees the angle
+            val adjusted = rawSigned - _calibrationOffset.value
 
             _sensorData.value = SensorData(
-                leanAngleSigned  = signed,
-                leanAngleDisplay = Math.abs(signed),
+                leanAngleSigned  = adjusted,
+                leanAngleDisplay = Math.abs(adjusted),
                 batteryPercent   = battery,
                 isRecording      = rec
             )

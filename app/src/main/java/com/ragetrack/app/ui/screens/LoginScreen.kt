@@ -26,6 +26,7 @@ fun LoginScreen(
 
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var racerName by remember { mutableStateOf("") }
     var isRegistering by remember { mutableStateOf(false) }
 
     // Navigate when login succeeds
@@ -60,6 +61,24 @@ fun LoginScreen(
             )
 
             Spacer(modifier = Modifier.height(16.dp))
+
+            // Racer name field — only shown when creating a new account
+            if (isRegistering) {
+                OutlinedTextField(
+                    value = racerName,
+                    onValueChange = { racerName = it },
+                    label = { Text("Racer name", color = RagetrackLightGray) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = RagetracRed,
+                        unfocusedBorderColor = RagetrackGray,
+                        focusedTextColor = RagetrackWhite,
+                        unfocusedTextColor = RagetrackWhite,
+                        cursorColor = RagetracRed
+                    ),
+                    shape = RoundedCornerShape(8.dp)
+                )
+            }
 
             // Email field
             OutlinedTextField(
@@ -109,7 +128,7 @@ fun LoginScreen(
             Button(
                 onClick = {
                     if (isRegistering) {
-                        viewModel.register(email, password)
+                        viewModel.register(email, password, racerName)
                     } else {
                         viewModel.login(email, password)
                     }

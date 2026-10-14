@@ -10,6 +10,7 @@ import com.ragetrack.app.data.CornerMarker
 import com.ragetrack.app.data.FirebaseRepository
 import com.ragetrack.app.data.GpsPoint
 import com.ragetrack.app.data.RideSession
+import com.ragetrack.app.data.Track
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -20,6 +21,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val bleManager = BleManager(application)
     val isConnected: StateFlow<Boolean> = bleManager.isConnected
     val sensorData: StateFlow<SensorData> = bleManager.sensorData
+    val calibrationOffset: StateFlow<Float> = bleManager.calibrationOffset
 
     private val repository = FirebaseRepository()
 
@@ -56,6 +58,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _lastCompletedRide = MutableStateFlow<RideSession?>(null)
     val lastCompletedRide: StateFlow<RideSession?> = _lastCompletedRide
 
+    private val _selectedTrackPlaceId = MutableStateFlow("")
+    val selectedTrackPlaceId: StateFlow<String> = _selectedTrackPlaceId
+
+    private val _selectedTrackName = MutableStateFlow("")
+    val selectedTrackName: StateFlow<String> = _selectedTrackName
+
+    private val _leaderboard = MutableStateFlow<List<RideSession>>(emptyList())
+    val leaderboard: StateFlow<List<RideSession>> = _leaderboard
+
+    private val _allTracks = MutableStateFlow<List<Track>>(emptyList())
+    val allTracks: StateFlow<List<Track>> = _allTracks
+
     private var sessionStartTime = 0L
     private var lastLocation: Location? = null
     private var totalDistance = 0.0
@@ -81,10 +95,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun register(email: String, password: String) {
+    fun register(email: String, password: String, displayName: String) {
         viewModelScope.launch {
             _authError.value = null
-            val result = repository.register(email, password)
+            val result = repository.register(email, password, displayName)
             if (result.isSuccess) {
                 _isLoggedIn.value = true
             } else {
@@ -101,6 +115,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startBleScan() = bleManager.startScan()
     fun stopBleScan() = bleManager.stopScan()
     fun disconnectBle() = bleManager.disconnect()
+
+    // Take the current lean angle as the new zero. Blocked during a ride so a ride's angles stay consistent.
+    fun calibrate() {
+        if (_isRecording.value) return
+        bleManager.calibrate()
+    }
+
+    fun resetCalibration() {
+        if (_isRecording.value) return
+        bleManager.resetCalibration()
+    }
+
+    fun setSelectedTrack(placeId: String, name: String) {
+        _selectedTrackPlaceId.value = placeId
+        _selectedTrackName.value = name
+    }
+
+    fun loadTracks() {
+        viewModelScope.launch {
+            repository.seedDefaultTracksIfEmpty()
+            val result = repository.getAllTracks()
+            if (result.isSuccess) {
+                _allTracks.value = result.getOrNull() ?: emptyList()
+            }
+        }
+    }
 
     fun startRecording() {
         if (!isConnected.value) return
@@ -167,7 +207,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val leanAngle = Math.abs(sensorData.value.leanAngleSigned)
 
         if (!inCorner && leanAngle >= cornerThreshold) {
-            // Corner started
             inCorner = true
             cornerStartTime = System.currentTimeMillis()
             cornerGpsPoints.clear()
@@ -175,12 +214,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             peakCornerLean = leanAngle
 
         } else if (inCorner && leanAngle >= cornerThreshold) {
-            // Still in corner — track peak and add GPS point
             if (leanAngle > peakCornerLean) peakCornerLean = leanAngle
             cornerGpsPoints.add(currentGpsPoint)
 
         } else if (inCorner && leanAngle < cornerThreshold) {
-            // Corner ended
             inCorner = false
 
             if (cornerGpsPoints.isNotEmpty()) {
@@ -208,18 +245,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val maxSpeed = speedSamples.maxOrNull() ?: 0f
 
         val session = RideSession(
-            id              = UUID.randomUUID().toString(),
-            userId          = repository.getCurrentUserId() ?: "",
-            startTime       = sessionStartTime,
-            endTime         = endTime,
-            durationSeconds = durationSeconds,
-            distanceMeters  = totalDistance,
-            avgSpeedKmh     = avgSpeed,
-            maxSpeedKmh     = maxSpeed,
-            maxLeanLeft     = _maxLeanLeft.value,
-            maxLeanRight    = _maxLeanRight.value,
-            cornerCount     = cornerMarkers.size,
-            cornerMarkers   = cornerMarkers.toList()
+            id                     = UUID.randomUUID().toString(),
+            userId                 = repository.getCurrentUserId() ?: "",
+            startTime              = sessionStartTime,
+            endTime                = endTime,
+            durationSeconds        = durationSeconds,
+            distanceMeters         = totalDistance,
+            avgSpeedKmh            = avgSpeed,
+            maxSpeedKmh            = maxSpeed,
+            maxLeanLeft            = _maxLeanLeft.value,
+            maxLeanRight           = _maxLeanRight.value,
+            cornerCount            = cornerMarkers.size,
+            cornerMarkers          = cornerMarkers.toList(),
+            trackPlaceId           = _selectedTrackPlaceId.value,
+            trackName              = _selectedTrackName.value,
+            racerName              = repository.getCurrentDisplayName(),
+            isSharedToLeaderboard  = false
         )
 
         _lastCompletedRide.value = session
@@ -228,6 +269,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.saveRide(session)
             loadRideHistory()
         }
+
+        _selectedTrackPlaceId.value = ""
+        _selectedTrackName.value = ""
     }
 
     fun loadRideHistory() {
@@ -235,6 +279,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = repository.getRides()
             if (result.isSuccess) {
                 _rideHistory.value = result.getOrNull() ?: emptyList()
+            }
+        }
+    }
+
+    fun toggleRideShare(rideId: String, isShared: Boolean) {
+        viewModelScope.launch {
+            val result = repository.updateRideSharedStatus(rideId, isShared)
+            if (result.isSuccess) {
+                _rideHistory.value = _rideHistory.value.map { ride ->
+                    if (ride.id == rideId) ride.copy(isSharedToLeaderboard = isShared) else ride
+                }
+                _lastCompletedRide.value = _lastCompletedRide.value?.let { ride ->
+                    if (ride.id == rideId) ride.copy(isSharedToLeaderboard = isShared) else ride
+                }
+            }
+        }
+    }
+
+    fun loadLeaderboard(trackPlaceId: String) {
+        viewModelScope.launch {
+            val result = repository.getLeaderboard(trackPlaceId)
+            if (result.isSuccess) {
+                _leaderboard.value = result.getOrNull() ?: emptyList()
             }
         }
     }

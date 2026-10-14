@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -68,6 +70,27 @@ fun HistoryDetailScreen(
                     color = RagetrackLightGray
                 )
 
+                // Track name, if one was attached to this ride
+                if (session.trackName.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.LocationOn,
+                            contentDescription = null,
+                            tint = RagetracRed,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = session.trackName,
+                            fontSize = 13.sp,
+                            color = RagetrackWhite
+                        )
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // Lean angles
@@ -97,6 +120,40 @@ fun HistoryDetailScreen(
                 SummaryStatRow("Avg Speed", "${"%.1f".format(session.avgSpeedKmh)} km/h")
                 SummaryStatRow("Max Speed", "${"%.1f".format(session.maxSpeedKmh)} km/h")
                 SummaryStatRow("Corners", "${session.cornerCount}")
+
+                // Share to leaderboard toggle — only shown if this ride has a track attached
+                if (session.trackPlaceId.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = RagetrackDarkGray),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Share to leaderboard",
+                                color = RagetrackWhite,
+                                fontSize = 14.sp
+                            )
+                            Switch(
+                                checked = session.isSharedToLeaderboard,
+                                onCheckedChange = { checked ->
+                                    viewModel.toggleRideShare(session.id, checked)
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedTrackColor = RagetracRed,
+                                    checkedThumbColor = RagetrackWhite
+                                )
+                            )
+                        }
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(24.dp))
 
@@ -176,4 +233,3 @@ fun HistoryDetailScreen(
         }
     }
 }
-

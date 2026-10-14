@@ -6,8 +6,13 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,7 +35,8 @@ import com.ragetrack.app.viewmodel.MainViewModel
 fun LiveRideScreen(
     viewModel: MainViewModel,
     onRideCompleted: () -> Unit,
-    onHistoryClick: () -> Unit
+    onHistoryClick: () -> Unit,
+    onLeaderboardClick: (trackPlaceId: String, trackName: String) -> Unit
 ) {
     val context = LocalContext.current
     val isConnected by viewModel.isConnected.collectAsState()
@@ -38,13 +44,13 @@ fun LiveRideScreen(
     val isRecording by viewModel.isRecording.collectAsState()
     val currentSpeed by viewModel.currentSpeed.collectAsState()
     val cornerCount by viewModel.cornerCount.collectAsState()
+    val selectedTrackName by viewModel.selectedTrackName.collectAsState()
+    val calibrationOffset by viewModel.calibrationOffset.collectAsState()
 
-    // Location setup
     val fusedLocationClient = remember {
         LocationServices.getFusedLocationProviderClient(context)
     }
 
-    // Permission launcher
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
@@ -53,7 +59,6 @@ fun LiveRideScreen(
         }
     }
 
-    // Location callback
     val locationCallback = remember {
         object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
@@ -62,8 +67,8 @@ fun LiveRideScreen(
         }
     }
 
-    // Request permissions and start BLE scan on launch
     LaunchedEffect(Unit) {
+        viewModel.loadTracks()
         val permissions = arrayOf(
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.BLUETOOTH_SCAN,
@@ -85,20 +90,22 @@ fun LiveRideScreen(
         }
     }
 
-    // Stop location updates when leaving screen
     DisposableEffect(Unit) {
         onDispose {
             fusedLocationClient.removeLocationUpdates(locationCallback)
         }
     }
 
-    // Navigate to summary when recording stops
     val lastCompletedRide by viewModel.lastCompletedRide.collectAsState()
     LaunchedEffect(lastCompletedRide) {
         if (lastCompletedRide != null) {
             onRideCompleted()
         }
     }
+
+    var showTrackSearch by remember { mutableStateOf(false) }
+    var showLeaderboardPicker by remember { mutableStateOf(false) }
+    var showCalibrateDialog by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -111,7 +118,6 @@ fun LiveRideScreen(
                 .statusBarsPadding()
                 .padding(16.dp)
         ) {
-            // Top bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -123,14 +129,18 @@ fun LiveRideScreen(
                     fontWeight = FontWeight.Black,
                     color = RagetracRed
                 )
-                TextButton(onClick = onHistoryClick) {
-                    Text("HISTORY", color = RagetrackLightGray, fontSize = 12.sp)
+                Row {
+                    TextButton(onClick = { showLeaderboardPicker = true }) {
+                        Text("LEADERBOARDS", color = RagetrackLightGray, fontSize = 12.sp)
+                    }
+                    TextButton(onClick = onHistoryClick) {
+                        Text("HISTORY", color = RagetrackLightGray, fontSize = 12.sp)
+                    }
                 }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Status row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly
@@ -152,9 +162,65 @@ fun LiveRideScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // Big lean angle display
+            // Calibration row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (calibrationOffset == 0f) "Not calibrated"
+                    else "Calibrated (offset ${"%.1f".format(calibrationOffset)}°)",
+                    fontSize = 12.sp,
+                    color = if (calibrationOffset == 0f) RagetrackLightGray else RagetrackGreen
+                )
+                Row {
+                    if (calibrationOffset != 0f) {
+                        TextButton(
+                            onClick = { viewModel.resetCalibration() },
+                            enabled = !isRecording
+                        ) {
+                            Text("RESET", color = RagetrackLightGray, fontSize = 12.sp)
+                        }
+                    }
+                    TextButton(
+                        onClick = { showCalibrateDialog = true },
+                        enabled = isConnected && !isRecording
+                    ) {
+                        Text("CALIBRATE", color = RagetracRed, fontSize = 12.sp)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !isRecording) { showTrackSearch = true },
+                colors = CardDefaults.cardColors(containerColor = RagetrackDarkGray),
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.LocationOn, contentDescription = null, tint = RagetracRed)
+                    Text(
+                        text = if (selectedTrackName.isBlank()) "Tap to select track" else selectedTrackName,
+                        color = if (selectedTrackName.isBlank()) RagetrackLightGray else RagetrackWhite,
+                        fontSize = 14.sp
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -195,7 +261,6 @@ fun LiveRideScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Speed and corners row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -214,7 +279,6 @@ fun LiveRideScreen(
 
             Spacer(modifier = Modifier.weight(1f))
 
-            // Start / Stop button
             Button(
                 onClick = {
                     if (isRecording) {
@@ -251,7 +315,157 @@ fun LiveRideScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
         }
+
+        if (showTrackSearch) {
+            TrackSearchDialog(
+                viewModel = viewModel,
+                onDismiss = { showTrackSearch = false },
+                onTrackSelected = { id, name ->
+                    viewModel.setSelectedTrack(id, name)
+                    showTrackSearch = false
+                }
+            )
+        }
+
+        if (showLeaderboardPicker) {
+            TrackSearchDialog(
+                viewModel = viewModel,
+                onDismiss = { showLeaderboardPicker = false },
+                onTrackSelected = { id, name ->
+                    showLeaderboardPicker = false
+                    onLeaderboardClick(id, name)
+                }
+            )
+        }
+
+        if (showCalibrateDialog) {
+            AlertDialog(
+                onDismissRequest = { showCalibrateDialog = false },
+                containerColor = RagetrackDarkGray,
+                title = { Text("Calibrate", color = RagetrackWhite) },
+                text = {
+                    Text(
+                        text = "Keep the bike upright and still, then tap CALIBRATE. " +
+                                "The current angle will become your 0°.",
+                        color = RagetrackLightGray,
+                        fontSize = 14.sp
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        viewModel.calibrate()
+                        showCalibrateDialog = false
+                    }) {
+                        Text("CALIBRATE", color = RagetracRed)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showCalibrateDialog = false }) {
+                        Text("Cancel", color = RagetrackLightGray)
+                    }
+                }
+            )
+        }
     }
+}
+
+@Composable
+fun TrackSearchDialog(
+    viewModel: MainViewModel,
+    onDismiss: () -> Unit,
+    onTrackSelected: (id: String, name: String) -> Unit
+) {
+    val allTracks by viewModel.allTracks.collectAsState()
+    var selectedState by remember { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf("") }
+
+    val states = remember(allTracks) {
+        allTracks.map { it.state }.distinct().sorted()
+    }
+    val tracksInState = remember(selectedState, allTracks, query) {
+        allTracks.filter { it.state == selectedState }
+            .filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = RagetrackDarkGray,
+        title = {
+            Text(
+                text = selectedState ?: "Select State",
+                color = RagetrackWhite
+            )
+        },
+        text = {
+            Column {
+                if (selectedState == null) {
+                    LazyColumn(modifier = Modifier.heightIn(max = 350.dp)) {
+                        items(states) { state ->
+                            Text(
+                                text = state,
+                                color = RagetrackWhite,
+                                fontSize = 14.sp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { selectedState = state }
+                                    .padding(vertical = 10.dp)
+                            )
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = { Text("Search track name", color = RagetrackLightGray) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = RagetracRed,
+                            unfocusedBorderColor = RagetrackGray,
+                            focusedTextColor = RagetrackWhite,
+                            unfocusedTextColor = RagetrackWhite,
+                            cursorColor = RagetracRed
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
+                        items(tracksInState) { track ->
+                            Text(
+                                text = track.name,
+                                color = RagetrackWhite,
+                                fontSize = 14.sp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onTrackSelected(track.id, track.name) }
+                                    .padding(vertical = 10.dp)
+                            )
+                        }
+                        if (tracksInState.isEmpty()) {
+                            item {
+                                Text(
+                                    text = "No tracks found",
+                                    color = RagetrackLightGray,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.padding(vertical = 10.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (selectedState != null) {
+                TextButton(onClick = { selectedState = null; query = "" }) {
+                    Text("Back", color = RagetracRed)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = RagetrackLightGray)
+            }
+        }
+    )
 }
 
 @Composable
@@ -290,4 +504,3 @@ fun StatCard(modifier: Modifier = Modifier, label: String, value: String) {
         }
     }
 }
-

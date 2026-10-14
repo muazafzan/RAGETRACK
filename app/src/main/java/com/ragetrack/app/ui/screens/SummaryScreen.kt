@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,10 +26,12 @@ import com.google.maps.android.compose.GoogleMap
 import com.google.maps.android.compose.Marker
 import com.google.maps.android.compose.MarkerState
 import com.google.maps.android.compose.rememberCameraPositionState
+
 @Composable
 fun SummaryScreen(
     viewModel: MainViewModel,
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    onViewLeaderboard: (trackPlaceId: String, trackName: String) -> Unit
 ) {
     val ride by viewModel.lastCompletedRide.collectAsState()
 
@@ -76,6 +80,27 @@ fun SummaryScreen(
                     color = RagetrackLightGray
                 )
 
+                // Track name, if one was selected for this ride
+                if (session.trackName.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.LocationOn,
+                            contentDescription = null,
+                            tint = RagetracRed,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = session.trackName,
+                            fontSize = 13.sp,
+                            color = RagetrackWhite
+                        )
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // Lean angles
@@ -105,6 +130,53 @@ fun SummaryScreen(
                 SummaryStatRow("Avg Speed", "${"%.1f".format(session.avgSpeedKmh)} km/h")
                 SummaryStatRow("Max Speed", "${"%.1f".format(session.maxSpeedKmh)} km/h")
                 SummaryStatRow("Corners", "${session.cornerCount}")
+
+                // Share to leaderboard toggle — only makes sense if a track was selected
+                if (session.trackPlaceId.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = RagetrackDarkGray),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Share to leaderboard",
+                                color = RagetrackWhite,
+                                fontSize = 14.sp
+                            )
+                            Switch(
+                                checked = session.isSharedToLeaderboard,
+                                onCheckedChange = { checked ->
+                                    viewModel.toggleRideShare(session.id, checked)
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedTrackColor = RagetracRed,
+                                    checkedThumbColor = RagetrackWhite
+                                )
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    OutlinedButton(
+                        onClick = { onViewLeaderboard(session.trackPlaceId, session.trackName) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = RagetracRed
+                        ),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("VIEW LEADERBOARD", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(24.dp))
 
@@ -218,4 +290,3 @@ fun formatDuration(seconds: Long): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, s)
     else "%d:%02d".format(m, s)
 }
-

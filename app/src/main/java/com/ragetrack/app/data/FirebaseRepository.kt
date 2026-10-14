@@ -1,7 +1,9 @@
 package com.ragetrack.app.data
 
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
 import kotlinx.coroutines.tasks.await
 
 class FirebaseRepository {
@@ -9,13 +11,18 @@ class FirebaseRepository {
     private val auth = FirebaseAuth.getInstance()
     private val db = FirebaseFirestore.getInstance()
 
-    // Get current logged-in user ID
     fun getCurrentUserId(): String? = auth.currentUser?.uid
 
-    // Check if user is logged in
     fun isLoggedIn(): Boolean = auth.currentUser != null
 
-    // Login with email and password
+    fun getCurrentDisplayName(): String {
+        val user = auth.currentUser
+        val name = user?.displayName
+        if (!name.isNullOrBlank()) return name
+        val email = user?.email ?: return "Unknown Racer"
+        return email.substringBefore("@")
+    }
+
     suspend fun login(email: String, password: String): Result<Unit> {
         return try {
             auth.signInWithEmailAndPassword(email, password).await()
@@ -25,45 +32,50 @@ class FirebaseRepository {
         }
     }
 
-    // Register new user with email and password
-    suspend fun register(email: String, password: String): Result<Unit> {
+    suspend fun register(email: String, password: String, displayName: String): Result<Unit> {
         return try {
             auth.createUserWithEmailAndPassword(email, password).await()
+            val profileUpdate = UserProfileChangeRequest.Builder()
+                .setDisplayName(displayName)
+                .build()
+            auth.currentUser?.updateProfile(profileUpdate)?.await()
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
-    // Sign out
     fun logout() {
         auth.signOut()
     }
 
-    // Save a completed ride session to Firestore
     suspend fun saveRide(ride: RideSession): Result<Unit> {
         val userId = getCurrentUserId() ?: return Result.failure(Exception("Not logged in"))
         return try {
             val rideMap = mapOf(
-                "id"               to ride.id,
-                "userId"           to userId,
-                "startTime"        to ride.startTime,
-                "endTime"          to ride.endTime,
-                "durationSeconds"  to ride.durationSeconds,
-                "distanceMeters"   to ride.distanceMeters,
-                "avgSpeedKmh"      to ride.avgSpeedKmh,
-                "maxSpeedKmh"      to ride.maxSpeedKmh,
-                "maxLeanLeft"      to ride.maxLeanLeft,
-                "maxLeanRight"     to ride.maxLeanRight,
-                "cornerCount"      to ride.cornerCount,
-                "cornerMarkers"    to ride.cornerMarkers.map { corner ->
+                "id"                     to ride.id,
+                "userId"                 to userId,
+                "startTime"              to ride.startTime,
+                "endTime"                to ride.endTime,
+                "durationSeconds"        to ride.durationSeconds,
+                "distanceMeters"         to ride.distanceMeters,
+                "avgSpeedKmh"            to ride.avgSpeedKmh,
+                "maxSpeedKmh"            to ride.maxSpeedKmh,
+                "maxLeanLeft"            to ride.maxLeanLeft,
+                "maxLeanRight"           to ride.maxLeanRight,
+                "cornerCount"            to ride.cornerCount,
+                "cornerMarkers"          to ride.cornerMarkers.map { corner ->
                     mapOf(
                         "latitude"   to corner.latitude,
                         "longitude"  to corner.longitude,
                         "leanAngle"  to corner.leanAngle,
                         "timestamp"  to corner.timestamp
                     )
-                }
+                },
+                "trackPlaceId"           to ride.trackPlaceId,
+                "trackName"              to ride.trackName,
+                "racerName"              to ride.racerName,
+                "isSharedToLeaderboard"  to ride.isSharedToLeaderboard
             )
             db.collection("users")
                 .document(userId)
@@ -77,14 +89,13 @@ class FirebaseRepository {
         }
     }
 
-    // Load all rides for the current user from Firestore
     suspend fun getRides(): Result<List<RideSession>> {
         val userId = getCurrentUserId() ?: return Result.failure(Exception("Not logged in"))
         return try {
             val snapshot = db.collection("users")
                 .document(userId)
                 .collection("rides")
-                .orderBy("startTime", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                .orderBy("startTime", Query.Direction.DESCENDING)
                 .get()
                 .await()
 
@@ -100,18 +111,22 @@ class FirebaseRepository {
                         )
                     }
                     RideSession(
-                        id              = doc.getString("id") ?: "",
-                        userId          = userId,
-                        startTime       = doc.getLong("startTime") ?: 0L,
-                        endTime         = doc.getLong("endTime") ?: 0L,
-                        durationSeconds = doc.getLong("durationSeconds") ?: 0L,
-                        distanceMeters  = doc.getDouble("distanceMeters") ?: 0.0,
-                        avgSpeedKmh     = (doc.getDouble("avgSpeedKmh") ?: 0.0).toFloat(),
-                        maxSpeedKmh     = (doc.getDouble("maxSpeedKmh") ?: 0.0).toFloat(),
-                        maxLeanLeft     = (doc.getDouble("maxLeanLeft") ?: 0.0).toFloat(),
-                        maxLeanRight    = (doc.getDouble("maxLeanRight") ?: 0.0).toFloat(),
-                        cornerCount     = (doc.getLong("cornerCount") ?: 0L).toInt(),
-                        cornerMarkers   = corners
+                        id                     = doc.getString("id") ?: "",
+                        userId                 = userId,
+                        startTime              = doc.getLong("startTime") ?: 0L,
+                        endTime                = doc.getLong("endTime") ?: 0L,
+                        durationSeconds        = doc.getLong("durationSeconds") ?: 0L,
+                        distanceMeters         = doc.getDouble("distanceMeters") ?: 0.0,
+                        avgSpeedKmh            = (doc.getDouble("avgSpeedKmh") ?: 0.0).toFloat(),
+                        maxSpeedKmh            = (doc.getDouble("maxSpeedKmh") ?: 0.0).toFloat(),
+                        maxLeanLeft            = (doc.getDouble("maxLeanLeft") ?: 0.0).toFloat(),
+                        maxLeanRight           = (doc.getDouble("maxLeanRight") ?: 0.0).toFloat(),
+                        cornerCount            = (doc.getLong("cornerCount") ?: 0L).toInt(),
+                        cornerMarkers          = corners,
+                        trackPlaceId           = doc.getString("trackPlaceId") ?: "",
+                        trackName              = doc.getString("trackName") ?: "",
+                        racerName              = doc.getString("racerName") ?: "",
+                        isSharedToLeaderboard  = doc.getBoolean("isSharedToLeaderboard") ?: false
                     )
                 } catch (e: Exception) {
                     null
@@ -120,6 +135,138 @@ class FirebaseRepository {
             Result.success(rides)
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    suspend fun updateRideSharedStatus(rideId: String, isShared: Boolean): Result<Unit> {
+        val userId = getCurrentUserId() ?: return Result.failure(Exception("Not logged in"))
+        return try {
+            db.collection("users")
+                .document(userId)
+                .collection("rides")
+                .document(rideId)
+                .update("isSharedToLeaderboard", isShared)
+                .await()
+            android.util.Log.d("RAGETRACK_DEBUG", "Share toggle SUCCESS for ride $rideId -> $isShared")
+            Result.success(Unit)
+        } catch (e: Exception) {
+            android.util.Log.e("RAGETRACK_DEBUG", "Share toggle FAILED: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getLeaderboard(trackPlaceId: String): Result<List<RideSession>> {
+        return try {
+            val snapshot = db.collectionGroup("rides")
+                .whereEqualTo("trackPlaceId", trackPlaceId)
+                .whereEqualTo("isSharedToLeaderboard", true)
+                .orderBy("durationSeconds", Query.Direction.ASCENDING)
+                .limit(50)
+                .get()
+                .await()
+
+            android.util.Log.d("RAGETRACK_DEBUG", "Leaderboard query for $trackPlaceId returned ${snapshot.size()} docs")
+
+            val rides = snapshot.documents.mapNotNull { doc ->
+                try {
+                    RideSession(
+                        id                     = doc.getString("id") ?: "",
+                        userId                 = doc.getString("userId") ?: "",
+                        startTime              = doc.getLong("startTime") ?: 0L,
+                        endTime                = doc.getLong("endTime") ?: 0L,
+                        durationSeconds        = doc.getLong("durationSeconds") ?: 0L,
+                        trackPlaceId           = doc.getString("trackPlaceId") ?: "",
+                        trackName              = doc.getString("trackName") ?: "",
+                        racerName              = doc.getString("racerName") ?: "",
+                        isSharedToLeaderboard  = doc.getBoolean("isSharedToLeaderboard") ?: true
+                    )
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            Result.success(rides)
+        } catch (e: Exception) {
+            android.util.Log.e("RAGETRACK_DEBUG", "Leaderboard query FAILED: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getAllTracks(): Result<List<Track>> {
+        return try {
+            val snapshot = db.collection("tracks").get().await()
+            val tracks = snapshot.documents.map { doc ->
+                Track(
+                    id = doc.id,
+                    name = doc.getString("name") ?: "",
+                    state = doc.getString("state") ?: ""
+                )
+            }
+            Result.success(tracks)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun seedDefaultTracksIfEmpty() {
+        try {
+            val snapshot = db.collection("tracks").get().await()
+            if (snapshot.isEmpty) {
+                val defaultTracks = listOf(
+                    "Selangor" to "Sepang International Circuit",
+                    "Selangor" to "Sepang North Circuit",
+                    "Selangor" to "Sepang South Circuit",
+                    "Selangor" to "Sepang Kart Circuit",
+                    "Selangor" to "Horizon Beranang Circuit",
+                    "Selangor" to "Kuala Selangor Racing Circuit",
+                    "Selangor" to "Speedway PLUS Circuit",
+                    "Selangor" to "LYL International Karting Circuit",
+                    "Selangor" to "City Karting",
+                    "Selangor" to "APDCREW Circuit",
+                    "Selangor" to "Aylezo Speedway",
+                    "Selangor" to "RUD International Circuit",
+                    "Selangor" to "K1 Karting",
+                    "Selangor" to "Shah Alam Circuit",
+                    "Johor" to "Pasir Gudang Circuit / Johor Circuit",
+                    "Johor" to "Tangkak Racing Circuit",
+                    "Johor" to "Medini Iskandar Circuit",
+                    "Johor" to "PG Karting Circuit",
+                    "Johor" to "Medini Motocross Track",
+                    "Melaka" to "Melaka International Motorsport Circuit (MIMC)",
+                    "Melaka" to "Jasin Racing Circuit",
+                    "Negeri Sembilan" to "Dataran Seri Jempol Circuit",
+                    "Negeri Sembilan" to "Jempol Racing Circuit",
+                    "Negeri Sembilan" to "Seremban Karting Circuit",
+                    "Pahang" to "Temerloh Racing Circuit",
+                    "Pahang" to "Jengka Motorsport Circuit",
+                    "Perak" to "Dato' Sagor Circuit",
+                    "Perak" to "Gopeng Motor Speedway",
+                    "Perak" to "Teluk Intan Circuit",
+                    "Perak" to "Taiping Racing Circuit",
+                    "Penang" to "Batu Kawan Circuit",
+                    "Penang" to "Stadium Negeri Pulau Pinang Circuit",
+                    "Kedah" to "Morac Adventure Track",
+                    "Kedah" to "UUM Kart Circuit",
+                    "Perlis" to "UniMAP Racing Circuit",
+                    "Terengganu" to "Litar Permotoran Terengganu",
+                    "Terengganu" to "Gong Badak Circuit",
+                    "Kelantan" to "Kelantan Motorsports Circuit",
+                    "Sabah" to "Kota Kinabalu Motorsports Circuit",
+                    "Sabah" to "Sabah Motocross Circuit",
+                    "Sarawak" to "Permyjaya Race Track",
+                    "Sarawak" to "Petra Jaya Motorsports Circuit",
+                    "Sarawak" to "Miri Motorsports Circuit",
+                    "Kuala Lumpur" to "Kuala Lumpur Street Circuit",
+                    "Putrajaya" to "Putrajaya Street Circuit",
+                    "Labuan" to "Labuan Motorsports Circuit"
+                )
+                defaultTracks.forEach { (state, trackName) ->
+                    db.collection("tracks").add(
+                        mapOf("name" to trackName, "state" to state)
+                    ).await()
+                }
+            }
+        } catch (e: Exception) {
+            // Silently ignore — worst case, track list stays empty and user can add manually
         }
     }
 }

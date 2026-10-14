@@ -28,5 +28,16 @@ data class RideSession(
     val maxLeanLeft: Float = 0.0f,
     val maxLeanRight: Float = 0.0f,
     val cornerCount: Int = 0,
-    val cornerMarkers: List<CornerMarker> = emptyList()
+    val cornerMarkers: List<CornerMarker> = emptyList(),
+    val trackPlaceId: String = "",
+    val trackName: String = "",
+    val racerName: String = "",
+    val isSharedToLeaderboard: Boolean = false
+)
+
+// Represents a track in our track list (seeded automatically, grouped by state)
+data class Track(
+    val id: String = "",
+    val name: String = "",
+    val state: String = ""
 )
