@@ -10,6 +10,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,32 +37,18 @@ fun HistoryScreen(
         viewModel.loadRideHistory()
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(RagetrackBlack)
-    ) {
+    RtScreen {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
                 .padding(16.dp)
         ) {
-            // Top bar
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "RIDE HISTORY",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Black,
-                    color = RagetracRed
-                )
-                TextButton(onClick = onBackClick) {
-                    Text("BACK", color = RagetrackLightGray)
-                }
-            }
+            RtHeader(
+                title = "RIDE HISTORY",
+                actionLabel = "BACK",
+                onAction = onBackClick
+            )
 
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -69,13 +59,13 @@ fun HistoryScreen(
                 ) {
                     Text(
                         text = "No rides recorded yet.\nStart your first ride!",
-                        color = RagetrackLightGray,
+                        color = RtMuted,
                         fontSize = 16.sp
                     )
                 }
             } else {
                 LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(rideHistory) { ride ->
                         RideHistoryCard(
@@ -102,32 +92,42 @@ fun RideHistoryCard(
         "dd MMM yyyy, HH:mm", Locale.getDefault()
     ).format(Date(ride.startTime))
 
-    Card(
+    RtCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() },
-        colors = CardDefaults.cardColors(containerColor = RagetrackDarkGray),
-        shape = RoundedCornerShape(12.dp)
+        shape = RoundedCornerShape(16.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    drawRect(
+                        color = RtRedDeep,
+                        size = Size(4.dp.toPx(), size.height)
+                    )
+                }
+                .padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 10.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = dateStr,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = RagetrackWhite
+                        fontSize = 13.sp,
+                        fontFamily = RtMono,
+                        color = RtMuted
                     )
                     if (ride.trackName.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = ride.trackName,
-                            fontSize = 12.sp,
-                            color = RagetracRed
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = RtRedBright
                         )
                     }
                     Spacer(modifier = Modifier.height(4.dp))
@@ -136,28 +136,68 @@ fun RideHistoryCard(
                                 "${formatDuration(ride.durationSeconds)}  •  " +
                                 "${ride.cornerCount} corners",
                         fontSize = 12.sp,
-                        color = RagetrackLightGray
+                        fontFamily = RtMono,
+                        color = RtMuted
                     )
                 }
-                Column(horizontalAlignment = Alignment.End) {
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF0A0A0D))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.End
+                ) {
                     Text(
-                        text = "${ride.maxLeanLeft.toInt()}°L",
-                        fontSize = 13.sp,
-                        color = RagetracRed,
-                        fontWeight = FontWeight.Bold
+                        text = "MAX LEAN",
+                        fontSize = 10.sp,
+                        fontFamily = RtMono,
+                        color = RtMuted
                     )
-                    Text(
-                        text = "${ride.maxLeanRight.toInt()}°R",
-                        fontSize = 13.sp,
-                        color = RagetracRed,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row {
+                        Text(
+                            text = "${ride.maxLeanLeft.toInt()}°",
+                            fontSize = 14.sp,
+                            fontFamily = RtMono,
+                            fontWeight = FontWeight.Bold,
+                            color = RtRedBright
+                        )
+                        Text(
+                            text = " L",
+                            fontSize = 14.sp,
+                            fontFamily = RtMono,
+                            fontWeight = FontWeight.Bold,
+                            color = RagetrackWhite
+                        )
+                    }
+                    Row {
+                        Text(
+                            text = "${ride.maxLeanRight.toInt()}°",
+                            fontSize = 14.sp,
+                            fontFamily = RtMono,
+                            fontWeight = FontWeight.Bold,
+                            color = RagetrackWhite
+                        )
+                        Text(
+                            text = " R",
+                            fontSize = 14.sp,
+                            fontFamily = RtMono,
+                            fontWeight = FontWeight.Bold,
+                            color = RagetrackWhite
+                        )
+                    }
                 }
             }
 
             // Share toggle — only shown if this ride has a track attached
             if (ride.trackPlaceId.isNotBlank()) {
                 Spacer(modifier = Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(RtBorder)
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -165,16 +205,13 @@ fun RideHistoryCard(
                 ) {
                     Text(
                         text = "Share to leaderboard",
-                        fontSize = 12.sp,
-                        color = RagetrackLightGray
+                        fontSize = 14.sp,
+                        color = RagetrackWhite
                     )
                     Switch(
                         checked = ride.isSharedToLeaderboard,
                         onCheckedChange = onShareToggle,
-                        colors = SwitchDefaults.colors(
-                            checkedTrackColor = RagetracRed,
-                            checkedThumbColor = RagetrackWhite
-                        )
+                        colors = rtSwitchColors()
                     )
                 }
             }

@@ -10,6 +10,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.ragetrack.app.ui.screens.HistoryDetailScreen
 import com.ragetrack.app.ui.screens.HistoryScreen
+import com.ragetrack.app.ui.screens.LeaderboardRideDetailScreen
 import com.ragetrack.app.ui.screens.LeaderboardScreen
 import com.ragetrack.app.ui.screens.LiveRideScreen
 import com.ragetrack.app.ui.screens.LoginScreen
@@ -26,6 +27,7 @@ object Routes {
     const val HISTORY = "history"
     const val HISTORY_DETAIL = "history_detail/{rideId}"
     const val LEADERBOARD = "leaderboard/{trackPlaceId}/{trackName}"
+    const val LEADERBOARD_RIDE = "leaderboard_ride/{rideId}"
 
     fun leaderboard(trackPlaceId: String, trackName: String): String {
         val encodedName = URLEncoder.encode(trackName, "UTF-8")
@@ -120,6 +122,25 @@ fun RagetrackNavigation(viewModel: MainViewModel) {
                 viewModel = viewModel,
                 trackPlaceId = trackPlaceId,
                 trackName = trackName,
+                onBackClick = {
+                    navController.popBackStack()
+                },
+                onRideClick = { rideId ->
+                    navController.navigate("leaderboard_ride/$rideId")
+                }
+            )
+        }
+
+        composable(
+            route = Routes.LEADERBOARD_RIDE,
+            arguments = listOf(
+                navArgument("rideId") { type = NavType.StringType }
+            )
+        ) { backStackEntry ->
+            val rideId = backStackEntry.arguments?.getString("rideId") ?: ""
+            LeaderboardRideDetailScreen(
+                viewModel = viewModel,
+                rideId = rideId,
                 onBackClick = {
                     navController.popBackStack()
                 }

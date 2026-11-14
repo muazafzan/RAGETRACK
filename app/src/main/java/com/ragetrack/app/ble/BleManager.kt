@@ -19,6 +19,12 @@ private val CCCD_UUID        = UUID.fromString("00002902-0000-1000-8000-00805f9b
 // Where the calibration offset is saved on the phone
 private const val PREFS_NAME = "ragetrack_prefs"
 private const val KEY_LEAN_OFFSET = "lean_offset"
+private const val KEY_LEAN_INVERTED = "lean_inverted"
+
+// Depends on which way the ESP32 is mounted in the casing.
+// true  = flip left/right
+// false = use the angle exactly as the ESP32 sends it (current setup)
+private const val INVERT_LEAN_DIRECTION = false
 
 // Data class holding the latest parsed sensor values from ESP32
 data class SensorData(
@@ -39,7 +45,18 @@ class BleManager(private val context: Context) {
     // Saved calibration offset (survives closing the app)
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    // Latest raw (uncalibrated) angle straight from the ESP32
+    // If the direction setting changed since the offset was saved, that old offset no longer
+    // matches the angles, so clear it once. The user just needs to calibrate again.
+    init {
+        if (prefs.getBoolean(KEY_LEAN_INVERTED, false) != INVERT_LEAN_DIRECTION) {
+            prefs.edit()
+                .putFloat(KEY_LEAN_OFFSET, 0f)
+                .putBoolean(KEY_LEAN_INVERTED, INVERT_LEAN_DIRECTION)
+                .apply()
+        }
+    }
+
+    // Latest raw angle straight from the ESP32 (after the direction flip, before calibration)
     @Volatile private var lastRawSigned = 0f
     @Volatile private var hasRawReading = false
 
@@ -184,7 +201,9 @@ class BleManager(private val context: Context) {
             val parts = raw.split(",")
             if (parts.size < 3) return
 
-            val rawSigned = parts[0].trim().toFloat()
+            // Flip left/right if the device is mounted the other way around
+            val sign = if (INVERT_LEAN_DIRECTION) -1f else 1f
+            val rawSigned = parts[0].trim().toFloat() * sign
             val battery   = parts[1].trim().toInt()
             val rec       = parts[2].trim() == "1"
 
