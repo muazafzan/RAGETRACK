@@ -2,6 +2,7 @@ package com.ragetrack.app.data
 
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.UserProfileChangeRequest
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import kotlinx.coroutines.tasks.await
@@ -75,7 +76,8 @@ class FirebaseRepository {
                 "trackPlaceId"           to ride.trackPlaceId,
                 "trackName"              to ride.trackName,
                 "racerName"              to ride.racerName,
-                "isSharedToLeaderboard"  to ride.isSharedToLeaderboard
+                "isSharedToLeaderboard"  to ride.isSharedToLeaderboard,
+                "routePoints"            to ride.routePoints
             )
             db.collection("users")
                 .document(userId)
@@ -87,6 +89,42 @@ class FirebaseRepository {
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    // Converts one Firestore ride document into a full RideSession
+    // (stats + corner markers + full route) — used by history AND leaderboard.
+    private fun docToRide(doc: DocumentSnapshot, fallbackUserId: String): RideSession {
+        val cornersRaw = doc.get("cornerMarkers") as? List<*> ?: emptyList<Any>()
+        val corners = cornersRaw.mapNotNull { item ->
+            val c = item as? Map<*, *> ?: return@mapNotNull null
+            CornerMarker(
+                latitude   = (c["latitude"]  as? Number)?.toDouble() ?: 0.0,
+                longitude  = (c["longitude"] as? Number)?.toDouble() ?: 0.0,
+                leanAngle  = (c["leanAngle"] as? Number)?.toFloat() ?: 0f,
+                timestamp  = (c["timestamp"] as? Number)?.toLong() ?: 0L
+            )
+        }
+        val routeRaw = doc.get("routePoints") as? List<*> ?: emptyList<Any>()
+        val route = routeRaw.mapNotNull { (it as? Number)?.toDouble() }
+        return RideSession(
+            id                     = doc.getString("id") ?: "",
+            userId                 = doc.getString("userId") ?: fallbackUserId,
+            startTime              = doc.getLong("startTime") ?: 0L,
+            endTime                = doc.getLong("endTime") ?: 0L,
+            durationSeconds        = doc.getLong("durationSeconds") ?: 0L,
+            distanceMeters         = doc.getDouble("distanceMeters") ?: 0.0,
+            avgSpeedKmh            = (doc.getDouble("avgSpeedKmh") ?: 0.0).toFloat(),
+            maxSpeedKmh            = (doc.getDouble("maxSpeedKmh") ?: 0.0).toFloat(),
+            maxLeanLeft            = (doc.getDouble("maxLeanLeft") ?: 0.0).toFloat(),
+            maxLeanRight           = (doc.getDouble("maxLeanRight") ?: 0.0).toFloat(),
+            cornerCount            = (doc.getLong("cornerCount") ?: 0L).toInt(),
+            cornerMarkers          = corners,
+            trackPlaceId           = doc.getString("trackPlaceId") ?: "",
+            trackName              = doc.getString("trackName") ?: "",
+            racerName              = doc.getString("racerName") ?: "",
+            isSharedToLeaderboard  = doc.getBoolean("isSharedToLeaderboard") ?: false,
+            routePoints            = route
+        )
     }
 
     suspend fun getRides(): Result<List<RideSession>> {
@@ -101,33 +139,7 @@ class FirebaseRepository {
 
             val rides = snapshot.documents.mapNotNull { doc ->
                 try {
-                    val cornersRaw = doc.get("cornerMarkers") as? List<Map<String, Any>> ?: emptyList()
-                    val corners = cornersRaw.map { c ->
-                        CornerMarker(
-                            latitude   = (c["latitude"]  as? Double) ?: 0.0,
-                            longitude  = (c["longitude"] as? Double) ?: 0.0,
-                            leanAngle  = ((c["leanAngle"] as? Double) ?: 0.0).toFloat(),
-                            timestamp  = (c["timestamp"] as? Long) ?: 0L
-                        )
-                    }
-                    RideSession(
-                        id                     = doc.getString("id") ?: "",
-                        userId                 = userId,
-                        startTime              = doc.getLong("startTime") ?: 0L,
-                        endTime                = doc.getLong("endTime") ?: 0L,
-                        durationSeconds        = doc.getLong("durationSeconds") ?: 0L,
-                        distanceMeters         = doc.getDouble("distanceMeters") ?: 0.0,
-                        avgSpeedKmh            = (doc.getDouble("avgSpeedKmh") ?: 0.0).toFloat(),
-                        maxSpeedKmh            = (doc.getDouble("maxSpeedKmh") ?: 0.0).toFloat(),
-                        maxLeanLeft            = (doc.getDouble("maxLeanLeft") ?: 0.0).toFloat(),
-                        maxLeanRight           = (doc.getDouble("maxLeanRight") ?: 0.0).toFloat(),
-                        cornerCount            = (doc.getLong("cornerCount") ?: 0L).toInt(),
-                        cornerMarkers          = corners,
-                        trackPlaceId           = doc.getString("trackPlaceId") ?: "",
-                        trackName              = doc.getString("trackName") ?: "",
-                        racerName              = doc.getString("racerName") ?: "",
-                        isSharedToLeaderboard  = doc.getBoolean("isSharedToLeaderboard") ?: false
-                    )
+                    docToRide(doc, userId)
                 } catch (e: Exception) {
                     null
                 }
@@ -155,6 +167,26 @@ class FirebaseRepository {
         }
     }
 
+    // Permanently deletes one ride (also removes it from the leaderboard)
+    suspend fun deleteRide(rideId: String): Result<Unit> {
+        val userId = getCurrentUserId() ?: return Result.failure(Exception("Not logged in"))
+        return try {
+            db.collection("users")
+                .document(userId)
+                .collection("rides")
+                .document(rideId)
+                .delete()
+                .await()
+            android.util.Log.d("RAGETRACK_DEBUG", "Delete SUCCESS for ride $rideId")
+            Result.success(Unit)
+        } catch (e: Exception) {
+            android.util.Log.e("RAGETRACK_DEBUG", "Delete FAILED: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    // Leaderboard now loads the FULL ride (route, corners, speeds, lean)
+    // so tapping a rider can show the complete ride detail.
     suspend fun getLeaderboard(trackPlaceId: String): Result<List<RideSession>> {
         return try {
             val snapshot = db.collectionGroup("rides")
@@ -169,17 +201,7 @@ class FirebaseRepository {
 
             val rides = snapshot.documents.mapNotNull { doc ->
                 try {
-                    RideSession(
-                        id                     = doc.getString("id") ?: "",
-                        userId                 = doc.getString("userId") ?: "",
-                        startTime              = doc.getLong("startTime") ?: 0L,
-                        endTime                = doc.getLong("endTime") ?: 0L,
-                        durationSeconds        = doc.getLong("durationSeconds") ?: 0L,
-                        trackPlaceId           = doc.getString("trackPlaceId") ?: "",
-                        trackName              = doc.getString("trackName") ?: "",
-                        racerName              = doc.getString("racerName") ?: "",
-                        isSharedToLeaderboard  = doc.getBoolean("isSharedToLeaderboard") ?: true
-                    )
+                    docToRide(doc, "")
                 } catch (e: Exception) {
                     null
                 }

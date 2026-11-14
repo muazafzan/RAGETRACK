@@ -32,7 +32,9 @@ data class RideSession(
     val trackPlaceId: String = "",
     val trackName: String = "",
     val racerName: String = "",
-    val isSharedToLeaderboard: Boolean = false
+    val isSharedToLeaderboard: Boolean = false,
+    // The ride's GPS route as a flat list: lat, lng, lat, lng, ...
+    val routePoints: List<Double> = emptyList()
 )
 
 // Represents a track in our track list (seeded automatically, grouped by state)

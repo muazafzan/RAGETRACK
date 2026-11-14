@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.util.UUID
+import kotlin.math.ceil
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -77,11 +78,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var gpsPoints = mutableListOf<GpsPoint>()
     private var cornerMarkers = mutableListOf<CornerMarker>()
 
+    // ---- Corner detection settings ----
+    // A corner STARTS when lean goes above ENTER, and ENDS when it drops below EXIT.
+    // Lower numbers = more sensitive (records smaller corners).
+    private val cornerEnterThreshold = 15.0f
+    private val cornerExitThreshold = 10.0f
+
     private var inCorner = false
     private var cornerStartTime = 0L
     private var cornerGpsPoints = mutableListOf<GpsPoint>()
-    private val cornerThreshold = 30.0f
     private var peakCornerLean = 0.0f
+
+    init {
+        // Check lean on EVERY sensor reading (about 5 times per second),
+        // instead of waiting for the slower GPS update.
+        viewModelScope.launch {
+            sensorData.collect { data ->
+                if (_isRecording.value) {
+                    onLeanSample(data.leanAngleSigned)
+                }
+            }
+        }
+    }
 
     fun login(email: String, password: String) {
         viewModelScope.launch {
@@ -147,9 +165,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isRecording.value = true
         sessionStartTime = System.currentTimeMillis()
         totalDistance = 0.0
+        lastLocation = null
         speedSamples.clear()
         gpsPoints.clear()
         cornerMarkers.clear()
+        cornerGpsPoints.clear()
         _maxLeanLeft.value = 0f
         _maxLeanRight.value = 0f
         _cornerCount.value = 0
@@ -160,6 +180,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun stopRecording() {
         if (!_isRecording.value) return
+        // If a corner is still in progress when the ride stops, save it too
+        if (inCorner) closeCorner()
         _isRecording.value = false
         bleManager.sendCommand("STOP_RECORDING")
         finalizeSession()
@@ -169,6 +191,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _lastCompletedRide.value = null
     }
 
+    // GPS updates: speed, distance and route only
     fun onLocationUpdate(location: Location) {
         _currentLocation.value = location
         _currentSpeed.value = location.speed * 3.6f
@@ -180,62 +203,97 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             lastLocation = location
             speedSamples.add(location.speed * 3.6f)
 
-            val gpsPoint = GpsPoint(
-                latitude  = location.latitude,
-                longitude = location.longitude,
-                timestamp = System.currentTimeMillis()
+            gpsPoints.add(
+                GpsPoint(
+                    latitude  = location.latitude,
+                    longitude = location.longitude,
+                    timestamp = System.currentTimeMillis()
+                )
             )
-            gpsPoints.add(gpsPoint)
-
-            if (inCorner) {
-                cornerGpsPoints.add(gpsPoint)
-            }
-
-            val lean = sensorData.value.leanAngleSigned
-            if (lean > 0 && lean > _maxLeanLeft.value) {
-                _maxLeanLeft.value = lean
-            }
-            if (lean < 0 && Math.abs(lean) > _maxLeanRight.value) {
-                _maxLeanRight.value = Math.abs(lean)
-            }
-
-            detectCorner(gpsPoint)
         }
     }
 
-    private fun detectCorner(currentGpsPoint: GpsPoint) {
-        val leanAngle = Math.abs(sensorData.value.leanAngleSigned)
+    // Called for every lean reading while recording
+    private fun onLeanSample(lean: Float) {
+        // Max lean tracking
+        if (lean > 0 && lean > _maxLeanLeft.value) {
+            _maxLeanLeft.value = lean
+        }
+        if (lean < 0 && Math.abs(lean) > _maxLeanRight.value) {
+            _maxLeanRight.value = Math.abs(lean)
+        }
 
-        if (!inCorner && leanAngle >= cornerThreshold) {
+        val leanAngle = Math.abs(lean)
+
+        if (!inCorner && leanAngle >= cornerEnterThreshold) {
+            // Corner starts
             inCorner = true
             cornerStartTime = System.currentTimeMillis()
             cornerGpsPoints.clear()
-            cornerGpsPoints.add(currentGpsPoint)
             peakCornerLean = leanAngle
+            addCornerPoint()
 
-        } else if (inCorner && leanAngle >= cornerThreshold) {
+        } else if (inCorner && leanAngle >= cornerExitThreshold) {
+            // Still in the corner
             if (leanAngle > peakCornerLean) peakCornerLean = leanAngle
-            cornerGpsPoints.add(currentGpsPoint)
+            addCornerPoint()
 
-        } else if (inCorner && leanAngle < cornerThreshold) {
-            inCorner = false
-
-            if (cornerGpsPoints.isNotEmpty()) {
-                val midIndex = cornerGpsPoints.size / 2
-                val midPoint = cornerGpsPoints[midIndex]
-                val marker = CornerMarker(
-                    latitude  = midPoint.latitude,
-                    longitude = midPoint.longitude,
-                    leanAngle = peakCornerLean,
-                    timestamp = cornerStartTime
-                )
-                cornerMarkers.add(marker)
-                _cornerCount.value = cornerMarkers.size
-            }
-
-            cornerGpsPoints.clear()
-            peakCornerLean = 0.0f
+        } else if (inCorner && leanAngle < cornerExitThreshold) {
+            // Corner ended
+            closeCorner()
         }
+    }
+
+    // Remember where the bike is during this corner (latest known GPS position)
+    private fun addCornerPoint() {
+        val loc = _currentLocation.value ?: return
+        cornerGpsPoints.add(
+            GpsPoint(
+                latitude  = loc.latitude,
+                longitude = loc.longitude,
+                timestamp = System.currentTimeMillis()
+            )
+        )
+    }
+
+    // Finish the current corner and save its marker (at the middle of the corner)
+    private fun closeCorner() {
+        inCorner = false
+
+        if (cornerGpsPoints.isNotEmpty()) {
+            val midPoint = cornerGpsPoints[cornerGpsPoints.size / 2]
+            val marker = CornerMarker(
+                latitude  = midPoint.latitude,
+                longitude = midPoint.longitude,
+                leanAngle = peakCornerLean,
+                timestamp = cornerStartTime
+            )
+            cornerMarkers.add(marker)
+            _cornerCount.value = cornerMarkers.size
+        }
+
+        cornerGpsPoints.clear()
+        peakCornerLean = 0.0f
+    }
+
+    // Turn the recorded GPS points into a compact flat list: lat, lng, lat, lng, ...
+    // Very long rides are thinned out so the saved data stays small.
+    private fun buildRoutePoints(): List<Double> {
+        if (gpsPoints.isEmpty()) return emptyList()
+        val maxPoints = 1500
+        val step = if (gpsPoints.size > maxPoints) {
+            ceil(gpsPoints.size / maxPoints.toDouble()).toInt()
+        } else {
+            1
+        }
+        val out = ArrayList<Double>()
+        gpsPoints.forEachIndexed { index, p ->
+            if (index % step == 0 || index == gpsPoints.lastIndex) {
+                out.add(p.latitude)
+                out.add(p.longitude)
+            }
+        }
+        return out
     }
 
     private fun finalizeSession() {
@@ -260,7 +318,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             trackPlaceId           = _selectedTrackPlaceId.value,
             trackName              = _selectedTrackName.value,
             racerName              = repository.getCurrentDisplayName(),
-            isSharedToLeaderboard  = false
+            isSharedToLeaderboard  = false,
+            routePoints            = buildRoutePoints()
         )
 
         _lastCompletedRide.value = session
@@ -293,7 +352,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _lastCompletedRide.value = _lastCompletedRide.value?.let { ride ->
                     if (ride.id == rideId) ride.copy(isSharedToLeaderboard = isShared) else ride
                 }
+                // Un-sharing should also remove it from the leaderboard list on screen
+                if (!isShared) {
+                    _leaderboard.value = _leaderboard.value.filter { it.id != rideId }
+                }
             }
+        }
+    }
+
+    // Permanently deletes a ride. onFinished(true/false) tells the screen if it worked.
+    fun deleteRide(rideId: String, onFinished: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val result = repository.deleteRide(rideId)
+            if (result.isSuccess) {
+                _rideHistory.value = _rideHistory.value.filter { it.id != rideId }
+                // Also remove it from the leaderboard list currently held in the app
+                _leaderboard.value = _leaderboard.value.filter { it.id != rideId }
+                if (_lastCompletedRide.value?.id == rideId) {
+                    _lastCompletedRide.value = null
+                }
+            }
+            onFinished(result.isSuccess)
         }
     }
 
